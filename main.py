@@ -1,4 +1,5 @@
 from agents import DeepResearchAgent,ReviewAgent,get_llms
+from report_generator import ReportGenerator
 import asyncio
 import json
 import argparse
@@ -49,3 +50,8 @@ if __name__ == '__main__':
     res = {"idea":idea,"experiment":experiment,"related_experiments":related_experiments,"entities":entities,"idea_chain":idea_chain,"ideas":ideas,"trend":trend,"future":future,"year":year,"human":human}
     with open("result.json","w") as f:
         json.dump(res,f)
+
+    print("Generating report...")
+    report_gen = ReportGenerator(llm=main_llm)
+    report_content = asyncio.run(report_gen.generate_markdown_report(res, topic))
+    report_gen.save_report(report_content, "report.md")

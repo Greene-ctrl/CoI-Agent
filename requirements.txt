@@ -14,3 +14,10 @@ spacy
 tenacity
 textstat
 tqdm
+fastapi
+uvicorn
+nest_asyncio
+pyalex
+pydantic
+pytest
+pytest-asyncio
