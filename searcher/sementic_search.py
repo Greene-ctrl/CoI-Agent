@@ -5,6 +5,12 @@ import aiohttp
 import asyncio
 import numpy as np
 import random
+try:
+    from pyalex import Works
+    import pyalex
+    OPENALEX_AVAILABLE = True
+except ImportError:
+    OPENALEX_AVAILABLE = False
 
 def get_content_between_a_b(start_tag, end_tag, text):
     extracted_text = ""
@@ -81,13 +87,21 @@ def process_fields(fields):
 
 
 class SementicSearcher:
-    def __init__(self, save_file = "papers/",ban_paper = []) -> None:
+    def __init__(self, save_file = "papers/",ban_paper = [], engine="semantic_scholar") -> None:
         self.save_file = save_file
         self.ban_paper = ban_paper
-    
+        self.engine = engine
+        if self.engine == "openalex" and OPENALEX_AVAILABLE:
+            # OpenAlex requires an email for the "polite pool"
+            # It should be set via OPENALEX_MAIL_ADDRESS environment variable
+            pyalex.config.email = os.environ.get("OPENALEX_MAIL_ADDRESS", None)
+
     async def search_papers_async(self, query, limit=5, offset=0, fields=["title", "paperId", "abstract", "isOpenAccess", 'openAccessPdf', "year","publicationDate","citations.title","citations.abstract","citations.isOpenAccess","citations.openAccessPdf","citations.citationCount","citationCount","citations.year"],
                             publicationDate=None, minCitationCount=0, year=None, 
                             publicationTypes=None, fieldsOfStudy=None):
+        if self.engine == "openalex" and OPENALEX_AVAILABLE:
+            return await self.search_openalex_async(query, limit, offset, year)
+
         url = 'https://api.semanticscholar.org/graph/v1/paper/search'
         fields = process_fields(fields) if isinstance(fields, list) else fields
         
@@ -123,6 +137,44 @@ class SementicSearcher:
                 return None
         except requests.RequestException as e:
             print(f"An error occurred: {e}")
+            return None
+
+    async def search_openalex_async(self, query, limit=5, offset=0, year=None):
+        try:
+            works = Works().search(query).limit(limit)
+            if year:
+                # OpenAlex handles year differently, often as publication_year
+                works = works.filter(publication_year=year)
+
+            results = works.get()
+            data = []
+            for work in results:
+                paper = {
+                    "title": work.get("title"),
+                    "paperId": work.get("id"),
+                    "abstract": work.get("abstract"), # OpenAlex abstract is sometimes inverted index
+                    "isOpenAccess": work.get("open_access", {}).get("is_oa"),
+                    "openAccessPdf": {"url": work.get("open_access", {}).get("oa_url")},
+                    "year": work.get("publication_year"),
+                    "publicationDate": work.get("publication_date"),
+                    "citationCount": work.get("cited_by_count"),
+                    "citations": [], # OpenAlex doesn't return citations in search easily
+                    "references": []
+                }
+                # Fix inverted index abstract if necessary
+                if isinstance(paper["abstract"], dict) and "inverted_index" in paper["abstract"]:
+                    # Basic reconstruction (simplified)
+                    index = paper["abstract"]["inverted_index"]
+                    words = {}
+                    for word, positions in index.items():
+                        for pos in positions:
+                            words[pos] = word
+                    paper["abstract"] = " ".join([words[i] for i in sorted(words.keys())])
+
+                data.append(paper)
+            return {"data": data}
+        except Exception as e:
+            print(f"OpenAlex search failed: {e}")
             return None
                 
     def cal_cosine_similarity(self, vec1, vec2):
